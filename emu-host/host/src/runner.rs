@@ -290,6 +290,7 @@ impl Runner {
             }
             Request::Diag => self.with(|m| Ok(Answer::Diag(m.diag()))),
             Request::Focus => self.stepper.focus().map(|()| Answer::Ok),
+            Request::Puppets { puppets } => self.stepper.puppets(puppets).map(|()| Answer::Ok),
             Request::Shutdown => {
                 let card = self.machine.as_mut().map(Machine::card).unwrap_or_default();
                 self.out.reply(id, Ok(Answer::Card(card)));

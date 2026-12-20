@@ -36,6 +36,11 @@ pub trait Stepper {
     fn focus(&mut self) -> Result<(), String> {
         Err("this emulator program has no window".into())
     }
+    /// [`lt_emu_protocol::Request::Puppets`]: the other players online, for a host that draws them
+    /// itself. This program draws nothing of its own: they're shown in lent characters.
+    fn puppets(&mut self, _puppets: Vec<lt_emu_protocol::Puppet>) -> Result<(), String> {
+        Err("this emulator program doesn't draw other players".into())
+    }
     /// The program's name and version, for [`lt_emu_protocol::Answer::Hello`].
     fn program(&self) -> String {
         format!("lt-emu-host {}", env!("CARGO_PKG_VERSION"))

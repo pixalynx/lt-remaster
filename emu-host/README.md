@@ -89,6 +89,7 @@ the reply carries the same id; id 0 wants no reply. `protocol/src/lib.rs` docume
 | `Diag` | Health counters |
 | `Shutdown` | Hands back the memory card and exits |
 | `Focus` | Shows the host's own window (protocol 2; this program has none and says so) |
+| `Puppets` | The other players online, for a host that draws them itself (protocol 3: Remastered draws each as a Knight; this program doesn't, and says so) |
 
 Events: `Stats` once a second, `Card` when the game writes its memory card, `Halted` when the
 core fails, `Log`, and `Closed` when the player closes a host's own window (protocol 2: the host

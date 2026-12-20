@@ -127,7 +127,7 @@ pub fn npcs(r: &Record) -> impl Iterator<Item = (usize, Actor<'_>)> {
 
 /// A turn about Y by `angle` (4096 a turn), as the game's matrices hold it: its sine table
 /// truncates (2275, not 2276, at 0x180).
-fn turn_y(angle: i32) -> [[i16; 3]; 3] {
+pub(crate) fn turn_y(angle: i32) -> [[i16; 3]; 3] {
     let (s, c) = (angle as f64 * std::f64::consts::TAU / 4096.0).sin_cos();
     let q = |v: f64| (v * 4096.0 + 1e-9 * v.signum()).trunc() as i16;
     [[q(c), 0, q(-s)], [0, 4096, 0], [q(s), 0, q(c)]]

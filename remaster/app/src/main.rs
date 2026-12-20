@@ -316,7 +316,7 @@ impl App {
         ));
         // LT-117's checks: the mode, the disc's assets as the native view read them, and what it drew.
         s.push_str(&format!(
-            "host {}\nnative_error {}\nassets_loads {}\nassets_ms {:.0}\nnative_chunk {}\nnative_characters {}\nnative_crowd {}\nview {}\n",
+            "host {}\nnative_error {}\nassets_loads {}\nassets_ms {:.0}\nnative_chunk {}\nnative_characters {}\nnative_crowd {}\nnative_puppets {}\nview {}\n",
             if self.args.host { "yes" } else { "no" },
             st.native_error.as_deref().unwrap_or("none"),
             st.assets_loads,
@@ -324,6 +324,7 @@ impl App {
             st.native_chunk.map(|(c, h)| format!("{c} {h:016x}")).unwrap_or_else(|| "none".into()),
             st.native_characters.iter().map(|(i, p)| format!("{i}:{},{},{}", p[0], p[1], p[2])).collect::<Vec<_>>().join(" "),
             st.native_crowd.iter().map(u16::to_string).collect::<Vec<_>>().join(" "),
+            st.native_puppets.iter().map(u32::to_string).collect::<Vec<_>>().join(" "),
             self.args.view.to_text().trim_end().replace('\n', " ")
         ));
         let _ = std::fs::write(path, s);

@@ -120,6 +120,9 @@ pub struct Stats {
     /// posed from their records (LT-119: index).
     pub native_characters: Vec<(u16, [i16; 3])>,
     pub native_crowd: Vec<u16>,
+    /// The other players online the last native tick drew as Knights (research 15, mode A): their
+    /// ids in the room.
+    pub native_puppets: Vec<u32>,
     /// The field context's chunk (ctx+0xE8) and mode (ctx+0x43).
     pub chunk: u16,
     pub mode: u8,
@@ -165,7 +168,14 @@ pub struct Shared {
     pub events: Mutex<Option<lt_emu_host::Out>>,
     pub focus: AtomicBool,
     pub ended: AtomicBool,
+    /// The other players online as Living Tool last placed them
+    /// ([`lt_emu_protocol::Request::Puppets`]), and when: a list older than [`PUPPETS_STALE`] isn't
+    /// drawn (Living Tool stopped sending).
+    pub puppets: Mutex<(Instant, Vec<lt_native::puppet::Other>)>,
 }
+
+/// How long the last list of other players is drawn without a new one.
+pub const PUPPETS_STALE: Duration = Duration::from_secs(1);
 
 impl Shared {
     pub fn new(muted: bool) -> Arc<Self> {
@@ -187,6 +197,7 @@ impl Shared {
             events: Mutex::new(None),
             focus: AtomicBool::new(false),
             ended: AtomicBool::new(false),
+            puppets: Mutex::new((Instant::now(), Vec::new())),
         })
     }
 
@@ -391,6 +402,12 @@ impl lt_emu_host::Stepper for HostStepper {
         Ok(())
     }
 
+    fn puppets(&mut self, puppets: Vec<lt_emu_protocol::Puppet>) -> Result<(), String> {
+        let others = puppets.iter().map(|p| lt_native::puppet::Other { id: p.id, x: p.x, h: p.h, z: p.z, yaw: p.yaw, anim: p.anim }).collect();
+        *self.shared.puppets.lock().unwrap() = (Instant::now(), others);
+        Ok(())
+    }
+
     fn program(&self) -> String {
         format!("lt-remaster {}", env!("CARGO_PKG_VERSION"))
     }
@@ -486,6 +503,8 @@ fn native(rx: Receiver<ToDraw>, shared: &Shared, scale: u32) -> Result<(), Strin
         let mut prev: Option<lt_native::play::Tick> = None;
         // The NPCs without a packet slot, posed tick to tick (LT-119).
         let mut crowd = lt_native::crowd::Crowd::new();
+        // The other players online, drawn as Knights posed from the local Knight's loops.
+        let mut puppets = lt_native::puppet::Puppets::new();
         let mut window = (Instant::now(), 0u64, 0u64, 0.0f64, 0.0f64); // start, ticks, frames, ms, max ms
         loop {
             if shared.disc_changes.load(Ordering::SeqCst) != seen {
@@ -514,7 +533,17 @@ fn native(rx: Receiver<ToDraw>, shared: &Shared, scale: u32) -> Result<(), Strin
             };
             let tick_n = t.drawn.record.tick;
             let reach = *shared.reach.lock().unwrap();
-            let (tick, shown) = lt_native::play::resolve_with(t.drawn, &read, &mut assets, reach, &mut crowd);
+            let (mut tick, shown) = lt_native::play::resolve_with(t.drawn, &read, &mut assets, reach, &mut crowd);
+            let others = {
+                let p = shared.puppets.lock().unwrap();
+                if p.0.elapsed() <= PUPPETS_STALE {
+                    p.1.clone()
+                } else {
+                    Vec::new()
+                }
+            };
+            // Every tick learns from the local Knight, so his loops are known before anyone comes.
+            let drawn = puppets.show(&mut tick, &others);
             window.1 += 1;
             if shared.stats.lock().unwrap().native_chunk.is_none_or(|(c, _)| c != tick.record.chunk) {
                 let hash = files.chunk(u32::from(tick.record.chunk)).map(|b| fnv(&b)).unwrap_or(0);
@@ -524,6 +553,7 @@ fn native(rx: Receiver<ToDraw>, shared: &Shared, scale: u32) -> Result<(), Strin
                 let mut st = shared.stats.lock().unwrap();
                 st.native_characters = tick.record.characters.iter().map(|c| (c.index, c.position)).collect();
                 st.native_crowd = tick.crowd.iter().map(|c| c.index).collect();
+                st.native_puppets = if drawn > 0 { others.iter().map(|o| o.id).collect() } else { Vec::new() };
             }
             comp.lights = *shared.lights.lock().unwrap();
             // A movie shows one picture a tick.

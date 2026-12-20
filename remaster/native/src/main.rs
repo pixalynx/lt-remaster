@@ -15,6 +15,15 @@
 //! - Blue: excluded (HUD, effects, the edges).
 //!
 //! Exits 1 when a scene agrees on less than 99 %.
+//!
+//! ```text
+//! lt-native puppets <disc.bin> <state.ltemu> <out dir>
+//! ```
+//!
+//! Research 15's other players, drawn as Knights (`puppet`), from a Living Tool state on the field:
+//! the Knight stands, walks right for 4 s and stands again, so his loops are learned, then two
+//! players are drawn beside him (one standing, one walking). Writes `without.png` and `with.png`;
+//! `LT_PUPPET_DUMP=1` also prints how near each pose comes to the one L ticks before it.
 
 use std::path::PathBuf;
 
@@ -31,8 +40,8 @@ const FIELD: &[&str] = &["village", "overworld", "interior", "dungeon", "late", 
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() < 3 || !matches!(args[0].as_str(), "gate" | "lockstep" | "composite" | "check" | "light" | "bench" | "motion" | "wide" | "characters" | "billboards" | "moving" | "events") {
-        eprintln!("lt-native gate|lockstep|composite|check|light|bench|motion|wide|characters|billboards|moving|events <disc.bin> <set> [scene…] …");
+    if args.len() < 3 || !matches!(args[0].as_str(), "gate" | "lockstep" | "composite" | "check" | "light" | "bench" | "motion" | "wide" | "characters" | "billboards" | "moving" | "events" | "puppets") {
+        eprintln!("lt-native gate|lockstep|composite|check|light|bench|motion|wide|characters|billboards|moving|events <disc.bin> <set> [scene…] …, or lt-native puppets <disc.bin> <state.ltemu> <out dir>");
         std::process::exit(2);
     }
     let run = match args[0].as_str() {
@@ -47,6 +56,7 @@ fn main() {
         "billboards" => billboards(&args[1..]),
         "moving" => moving(&args[1..]),
         "events" => events(&args[1..]),
+        "puppets" => puppets(&args[1..]),
         _ => lockstep(&args[1..]),
     };
     match run {
@@ -117,6 +127,94 @@ fn billboards(args: &[String]) -> Result<bool, String> {
         ok &= b.missed == 0 && b.puff_corners_same == b.puff_corners;
     }
     Ok(ok)
+}
+
+/// Research 15's puppets (`puppets <disc> <state.ltemu> <out dir>`): see the top. Fails when the
+/// Knight isn't drawn, his walking loop isn't learned whole or his standing one at all (it's
+/// longer than the 30 ticks he stands), or the two players aren't drawn with all his parts.
+fn puppets(args: &[String]) -> Result<bool, String> {
+    use lt_native::puppet::{Other, Puppets, FIRST_INDEX};
+    use lt_native::wide::Reach;
+    const RIGHT: u16 = 1 << 5;
+    let path = PathBuf::from(&args[0]);
+    let file = std::fs::read(&args[1]).map_err(|e| format!("{}: {e}", args[1]))?;
+    let out = PathBuf::from(&args[2]);
+    std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+    // Living Tool's state file (lt-emu `state`): magic, tag, frame, then the machine.
+    if file.len() < 12 || &file[..8] != b"LTEMU\0\0\x02" {
+        return Err("not a Living Tool state file".into());
+    }
+    let at = 12 + u32::from_le_bytes(file[8..12].try_into().unwrap()) as usize;
+    let frame = u64::from_le_bytes(file.get(at..at + 8).ok_or("cut short")?.try_into().unwrap());
+    let image = Image::open(&path)?;
+    let disc = Disc::open(&path)?;
+    let files = disc.files();
+    let mut assets = Assets::new(&files, ModelIndex::build(&files));
+    let gpu = Wgpu::headless().ok_or("no GPU adapter")?;
+    let mut comp = lt_native::composite::Compositor::new(&gpu);
+    let mut cache = Cache::new(gpu);
+    let m = lt_testset::Machine::from_state(&image, &[], &file[at + 8..], frame)?;
+    let mut s = lt_native::play::Session::on(m)?;
+    let reach = Reach::new(16.0 / 9.0, 1.0);
+    s.reach = reach;
+    let mut puppets = Puppets::new();
+    let (mut standing, mut walking) = (None, None);
+    let mut last = None;
+    let mut dump: Vec<(u64, Vec<[i16; 3]>)> = Vec::new();
+    for f in 0..400u64 {
+        let pad = if (60..300).contains(&f) { RIGHT } else { 0 };
+        for (mut tick, shown) in s.frame(pad, &mut assets)? {
+            if tick.record.actors.len() >= lt_scene::CHARACTER_BYTES {
+                let me = lt_native::crowd::Actor(&tick.record.actors[..lt_scene::CHARACTER_BYTES]);
+                if f < 60 {
+                    standing = Some(me.anim());
+                } else if f > 90 && f < 300 {
+                    walking = Some(me.anim());
+                }
+            }
+            if std::env::var_os("LT_PUPPET_DUMP").is_some() {
+                if let Some(k) = tick.frame.characters.iter().find(|c| c.index == 0) {
+                    dump.push((f, k.parts.iter().flat_map(|p| p.vertices.iter().copied()).collect::<Vec<[i16; 3]>>()));
+                }
+            }
+            if f < 380 {
+                puppets.show(&mut tick, &[]);
+            } else {
+                last = Some((tick, shown));
+            }
+        }
+    }
+    // How near each pose comes to the one L ticks before it, by segment (the loops' lengths).
+    for (name, from, to) in [("standing", 0u64, 60u64), ("walking", 92, 300), ("stopped", 320, 400)] {
+        let seg: Vec<&Vec<[i16; 3]>> = dump.iter().filter(|(f, _)| (from..to).contains(f)).map(|(_, v)| v).collect();
+        let mut line = format!("{name} ({} ticks):", seg.len());
+        for l in 1..seg.len() / 2 {
+            let worst = (0..seg.len() - l).map(|k| seg[k].iter().zip(seg[k + l]).map(|(p, q)| (0..3).map(|i| (i32::from(p[i]) - i32::from(q[i])).abs()).max().unwrap()).max().unwrap_or(0)).max().unwrap_or(0);
+            line += &format!(" {l}:{worst}");
+        }
+        println!("{line}");
+    }
+    let (mut tick, shown) = last.ok_or("no tick drawn")?;
+    let learned = puppets.learned();
+    println!("standing anim {standing:?}, walking anim {walking:?}; learned (anim, ticks, whole): {learned:?}");
+    let look = lt_native::light::Look::Lit;
+    let save = |name: &str, p: lt_native::composite::Picture| save_png(&out.join(name), &lt_native::gate::Picture { w: p.w, h: p.h, rgba: p.rgba });
+    save("without.png", lt_native::play::native_at(&tick, &shown, &assets, &mut cache, &mut comp, 2, look, reach))?;
+    let me = lt_native::crowd::Actor(&tick.record.actors[..lt_scene::CHARACTER_BYTES]);
+    let [x, h, z] = me.position();
+    let dir = me.dir() as u16;
+    let others = [
+        Other { id: 1, x: x + 80, h: h as i16, z, yaw: 0x000, anim: standing.unwrap_or(0) },
+        Other { id: 2, x: x - 80, h: h as i16, z: z + 60, yaw: dir.wrapping_add(0x400) & 0xFFF, anim: walking.unwrap_or(0) },
+    ];
+    let drawn = puppets.show(&mut tick, &others);
+    let knight_parts = tick.frame.characters.iter().find(|c| c.index == 0).map_or(0, |c| c.parts.len());
+    let theirs: Vec<usize> = tick.frame.characters.iter().filter(|c| c.index >= FIRST_INDEX).map(|c| c.parts.len()).collect();
+    println!("Knight at {x},{h},{z} facing {dir:#x}, {knight_parts} parts; drew {drawn} players with {theirs:?} parts");
+    save("with.png", lt_native::play::native_at(&tick, &shown, &assets, &mut cache, &mut comp, 2, look, reach))?;
+    let whole = |a: Option<u8>| a.is_some_and(|a| learned.iter().any(|l| l.0 == a && l.2));
+    let known = |a: Option<u8>| a.is_some_and(|a| learned.iter().any(|l| l.0 == a));
+    Ok(knight_parts > 0 && drawn == 2 && theirs == [knight_parts, knight_parts] && known(standing) && whole(walking))
 }
 
 /// LT-145's measurements (`moving <disc> <set> [scene…]`): the field's billboards in the frames

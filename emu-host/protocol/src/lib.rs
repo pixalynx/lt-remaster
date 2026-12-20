@@ -24,8 +24,9 @@ use std::io::{self, Read, Write};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-/// Bumped on any change to the messages below (2: [`Request::Focus`], [`Event::Closed`]).
-pub const PROTOCOL: u32 = 2;
+/// Bumped on any change to the messages below (2: [`Request::Focus`], [`Event::Closed`]; 3:
+/// [`Request::Puppets`]).
+pub const PROTOCOL: u32 = 3;
 /// A raw CD sector: sync, header, subheader, data, EDC/ECC.
 pub const RAW_SECTOR: usize = 2352;
 pub const KIND_MESSAGE: u8 = 0;
@@ -92,6 +93,24 @@ pub enum Request {
     /// Shows the host's own window and brings it to the front; a host without one answers with an
     /// error.
     Focus,
+    /// The other players online (docs/research/15-multiplayer.md, mode A), for a host that draws
+    /// them itself (Remastered draws each as a Knight). The list replaces the last; an empty one
+    /// takes them away. A host that doesn't draw them answers with an error.
+    Puppets { puppets: Vec<Puppet> },
+}
+
+/// Another player as Living Tool places them for [`Request::Puppets`]: in the local Knight's
+/// chunk frame (the units of his record's position), facing `yaw` (4096 a turn, as his +0x0C), in
+/// animation `anim` (his +0x14).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Puppet {
+    /// Their id in the room: the same player keeps it.
+    pub id: u32,
+    pub x: i32,
+    pub h: i16,
+    pub z: i32,
+    pub yaw: u16,
+    pub anim: u8,
 }
 
 /// A sector laid over the image.

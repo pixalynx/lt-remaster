@@ -27,6 +27,8 @@
 //!   leaves out of a widened view.
 //! - [`crowd`] draws the NPCs the game gives no packet slot (LT-119), posed from their records with
 //!   a shadow of the game's animation.
+//! - [`puppet`] draws the other players online as Knights (research 15, mode A): Living Tool hands
+//!   their places over, and each is posed from loops of the local Knight's own animations.
 //! - The first flight's sky (LT-143, OVR24) is drawn as chunks are: its cells' NCDS colours and
 //!   depth cue run on PSoXide's GTE for the original look ([`draw::SkyShade`]), and the depth cue
 //!   fogs the lit look.
@@ -54,6 +56,7 @@ pub mod interp;
 pub mod layer2d;
 pub mod light;
 pub mod play;
+pub mod puppet;
 pub mod raster;
 pub mod smoke;
 pub mod takeover;

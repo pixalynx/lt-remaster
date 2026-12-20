@@ -508,7 +508,7 @@ dependencies = [
 
 [[package]]
 name = "lt-emu-host"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "cpal",
  "emulator-core",
