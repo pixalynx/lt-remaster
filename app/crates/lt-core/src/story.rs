@@ -25,6 +25,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
+use crate::edit::step;
 use crate::flags;
 use crate::npc::{ActorLook, NpcPack};
 use crate::placement::{self, WalkRead};
@@ -34,12 +35,17 @@ use crate::tier2::ast::{self, CodeRef, Stmt, TextRef, Val, WalkPath};
 use crate::tier2::{self, Operand};
 use crate::trigger::{Outcome, TriggerRecord};
 
+pub mod author;
+
 /// One pack to read: its bytes as the project has them, and how many actor
 /// records retail has (records past them are the project's).
 pub struct PackIn<'a> {
     pub index: u16,
     pub bytes: &'a [u8],
     pub retail_actors: usize,
+    /// The pack before the project, to tell the step records it added from the game's own.
+    /// None: they all count as the game's.
+    pub retail: Option<&'a [u8]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
@@ -114,8 +120,18 @@ pub enum Node {
         then: Vec<Step>,
         els: Vec<Step>,
     },
-    /// `WALK` (the Knight) or `WALK_BABY` (with the Baby) to (x, z).
-    Walk { baby: bool, x: i16, z: i16 },
+    /// `WALK` (the Knight) or `WALK_BABY` (with the Baby) to (x, z). `rest` is the walk program he runs
+    /// once there (`8nnn` speed, `1nnn` heading, `2nnn` steps…), which can carry him on.
+    Walk {
+        baby: bool,
+        x: i16,
+        z: i16,
+        /// The way he faces once at (x, z), 0–4095 from north by east.
+        #[serde(skip)]
+        dir: u16,
+        #[serde(skip)]
+        rest: Vec<u16>,
+    },
     Warp { chunk: u16, x: i16, z: i16, facing: i16 },
     Inn { chunk: u16, x: i16, z: i16 },
     /// A zone (< 0x100) or story battle (≥ 0x100).
@@ -135,7 +151,8 @@ pub enum Node {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Page {
-    /// `"<pack>.<record>"` for an actor's program, `"<pack>.t<offset>"` for a step record.
+    /// `"<pack>.<record>"` for an actor's program, `"<pack>.t<offset>"` for a step record of the
+    /// game, `"<pack>.s<chunk>.<x>.<z>"` for one the project added ([`crate::edit::step`]).
     pub id: String,
     pub pack: u16,
     /// Actor record (what screens 11 and 20 call the slot); none for a step.
@@ -371,7 +388,7 @@ impl Flow<'_> {
                                 Some(Val::Path(p)) => Some(p.clone()),
                                 _ => None,
                             };
-                            Node::Walk { baby: *op == 0x34, x: p.as_ref().map_or(0, |p| p.x), z: p.as_ref().map_or(0, |p| p.z) }
+                            Node::Walk { baby: *op == 0x34, x: p.as_ref().map_or(0, |p| p.x), z: p.as_ref().map_or(0, |p| p.z), dir: p.as_ref().map_or(0, |p| p.dir), rest: p.map_or(Vec::new(), |p| p.words) }
                         }
                         0x19 => Node::Warp { facing: n(0) as i16, chunk: n(1) as u16, x: n(2) as i16, z: n(3) as i16 },
                         0x06 => Node::Inn { chunk: n(0) as u16, x: n(1) as i16, z: n(2) as i16 },
@@ -621,44 +638,34 @@ fn pack_pages(p: &PackIn, place: &str, out: &mut Vec<(Page, Vec<(u16, LinkKind)>
         out.push((page, reads));
     }
     // Tier-1 step records.
-    for g in pack.triggers(p.bytes) {
-        if g.chunk < 0 {
-            continue;
-        }
-        for r in &g.rungs {
-            for rec in &r.records {
-                let (at, x, z, flag, set) = match *rec {
-                    TriggerRecord::Set { at, x, z, flag } => (at, x, z, flag, true),
-                    TriggerRecord::Clear { at, x, z, flag } => (at, x, z, flag, false),
-                    _ => continue,
-                };
-                let page = Page {
-                    id: format!("{}.t{at}", p.index),
-                    pack: p.index,
-                    slot: None,
-                    kind: PageKind::Step,
-                    chunk: g.chunk as u16,
-                    place: place.to_string(),
-                    speaker: None,
-                    line: None,
-                    start: Start::Step { x, z, flag, set, rung: r.flag },
-                    chapter: None,
-                    layer: 0,
-                    added: false,
-                    removed: crate::edit::trigger::is_off(x, z),
-                    script: 0,
-                    stmts: 1,
-                    nodes: 1,
-                    stages: 0,
-                    branches: 0,
-                    flow: vec![Step { at, node: Node::Flag { flag, set } }],
-                    sets: if set { vec![flag] } else { Vec::new() },
-                    clears: if set { Vec::new() } else { vec![flag] },
-                    tests: Vec::new(),
-                };
-                out.push((page, if r.flag != 0 { vec![(r.flag, LinkKind::Unlocks)] } else { Vec::new() }));
-            }
-        }
+    let steps = p.retail.and_then(|r| step::all(r, p.bytes).ok()).unwrap_or_else(|| step::plain(&pack, p.bytes));
+    for step::Seen { at, key, step: s } in steps {
+        let step::NewStep { chunk, x, z, flag, set, cue } = s;
+        let page = Page {
+            id: key.as_ref().map_or_else(|| format!("{}.t{at}", p.index), |k| format!("{}.{k}", p.index)),
+            pack: p.index,
+            slot: None,
+            kind: PageKind::Step,
+            chunk,
+            place: place.to_string(),
+            speaker: None,
+            line: None,
+            start: Start::Step { x, z, flag, set, rung: cue },
+            chapter: None,
+            layer: 0,
+            added: key.is_some(),
+            removed: crate::edit::trigger::is_off(x, z),
+            script: 0,
+            stmts: 1,
+            nodes: 1,
+            stages: 0,
+            branches: 0,
+            flow: vec![Step { at, node: Node::Flag { flag, set } }],
+            sets: if set { vec![flag] } else { Vec::new() },
+            clears: if set { Vec::new() } else { vec![flag] },
+            tests: Vec::new(),
+        };
+        out.push((page, if cue != 0 { vec![(cue, LinkKind::Unlocks)] } else { Vec::new() }));
     }
 }
 

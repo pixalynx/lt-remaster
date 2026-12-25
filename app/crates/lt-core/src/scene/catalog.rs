@@ -115,6 +115,7 @@ fn summary(d: &[u8], entry: u32) -> Summary {
     let mut seen = BTreeSet::new();
     let mut queue = vec![entry];
     let mut ops = BTreeSet::new();
+    let mut flight = false;
     while let Some(e) = queue.pop() {
         if !seen.insert(e) {
             continue;
@@ -138,6 +139,8 @@ fn summary(d: &[u8], entry: u32) -> Summary {
                             s.line = Some(l.split_whitespace().collect::<Vec<_>>().join(" "));
                         }
                     }
+                    // CUTSCENE 13 and 14 go on to the flight (`Ending::Mode`).
+                    Operand::U16(13 | 14) if i.op == 0x23 => flight = true,
                     _ => {}
                 }
             }
@@ -157,6 +160,9 @@ fn summary(d: &[u8], entry: u32) -> Summary {
         if has(set) {
             s.tags.push(tag);
         }
+    }
+    if flight {
+        s.tags.push("flight");
     }
     s
 }

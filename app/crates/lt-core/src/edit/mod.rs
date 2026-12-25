@@ -28,6 +28,8 @@
 //! - [`tables`]: game-data records, items to encounter tables (screen 13) → `exe`, `ovr/2`, `ovr/4`, `toy/n`, `sys/9` + `sys/10`.
 //! - [`tim`]: palette colours (screen 07) → the file that holds the TIM.
 //! - [`teximport`]: PNG ↔ TIM pixels, keeping the rectangle (screen 07).
+//! - [`title`]: the title screen's picture, menu words and movies (screen 24) → `sys/3` + `ovr/1`.
+//! - [`title_live`]: a live scene behind the title menu in place of the picture (screen 24) → `ovr/1`.
 //! - [`tmdcodec`]: TMD models parsed and written back byte for byte (screen 06).
 //! - [`trigger`]: Tier-1 trigger positions (screen 10) → `npc/n`.
 //! - [`variants`]: a HackerGC base's chunk variants, a chunk read from a new area while a flag is set (screen 10) → `exe`.
@@ -68,6 +70,7 @@ pub mod seal;
 pub mod sight;
 pub mod sound;
 pub mod spot;
+pub mod step;
 pub mod stock;
 pub mod style;
 pub mod tables;
@@ -78,10 +81,14 @@ pub mod start;
 pub mod text;
 pub mod walk;
 pub mod tim;
+pub mod title;
+pub mod title_live;
 pub mod tmdcodec;
 pub mod unbake;
 pub mod trigger;
 pub mod variants;
+pub mod waypoint;
+pub mod waypoint_rec;
 
 /// An edit that can't be encoded. `code` is stable for the UI; the message
 /// says what to change.

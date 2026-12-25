@@ -18,7 +18,7 @@ use crate::container::{le16, le32};
 /// NPC loader cap: 0x31000 bytes = 98 sectors (`LoadFile` compares sectors).
 pub const CAP_SECTORS: u32 = 98;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActorRecord {
     pub slot: u32,

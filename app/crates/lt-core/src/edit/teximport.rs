@@ -85,7 +85,7 @@ fn layout(file: &[u8], at: usize) -> Result<(Option<usize>, usize)> {
 /* ───────────────────────── Colour ───────────────────────── */
 
 /// sRGB 8-bit → OKLab.
-fn oklab([r, g, b]: [u8; 3]) -> [f32; 3] {
+pub(super) fn oklab([r, g, b]: [u8; 3]) -> [f32; 3] {
     let lin = |c: u8| {
         let c = c as f32 / 255.0;
         if c <= 0.04045 {
@@ -105,23 +105,23 @@ fn oklab([r, g, b]: [u8; 3]) -> [f32; 3] {
     ]
 }
 
-fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
+pub(super) fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
 }
 
 /// RGB8 → BGR555 (no STP), rounding.
-fn to_555([r, g, b]: [u8; 3]) -> u16 {
+pub(super) fn to_555([r, g, b]: [u8; 3]) -> u16 {
     let q = |c: u8| ((c as u16 * 31 + 127) / 255) & 31;
     q(r) | q(g) << 5 | q(b) << 10
 }
 
-fn rgb_of(c: u16) -> [u8; 3] {
+pub(super) fn rgb_of(c: u16) -> [u8; 3] {
     let [r, g, b, _] = bgr555_to_rgba(c | 0x8000);
     [r, g, b]
 }
 
 /// An opaque colour as a CLUT word: never 0x0000.
-fn opaque(w: u16) -> u16 {
+pub(super) fn opaque(w: u16) -> u16 {
     if w & 0x7FFF == 0 {
         0x8000
     } else {

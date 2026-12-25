@@ -476,6 +476,9 @@ fn pack_table_at(ovr2: &[u8], at: usize) -> Vec<(u16, u16)> {
     out
 }
 
+/// Flags that send a chunk to a later chapter's pack ([`pack_for`]).
+pub const PACK_FLAGS: [u16; 2] = [0xE6, 0xBA];
+
 /// Port of `Field_LookupChunkNpcBinId` (`src/ovr02/ovr02.c:3254`) for a flag
 /// state. `None` = no table entry (the current pack stays loaded).
 pub fn pack_for(table: &[(u16, u16)], chunk: u32, flag: &dyn Fn(u16) -> bool) -> Option<u32> {

@@ -743,6 +743,19 @@ fn tree_of(stmts: &[Stmt], code: &[tier2::Instr]) -> Vec<Node> {
     nodes(stmts, &mut code.iter().map(|i| i.at))
 }
 
+/// The tree of statements written as DSL, not read from a pack: no node has an
+/// address, as for statements the screen adds.
+pub fn tree_of_stmts(stmts: &[Stmt]) -> Vec<Node> {
+    stmts
+        .iter()
+        .map(|s| match s {
+            Stmt::Op { op, args, .. } => Node::Op { op: *op, args: args.iter().map(arg_of).collect(), at: None },
+            Stmt::Label { name, .. } => Node::Label { name: name.clone() },
+            Stmt::If { op, arg, then, els, .. } => Node::If { op: *op, arg: arg.as_ref().map(arg_of), then: tree_of_stmts(then), els: tree_of_stmts(els), at: None, else_at: None },
+        })
+        .collect()
+}
+
 /// The statements of a tree (new strings encoded).
 pub fn stmts_of(tree: &[Node]) -> std::result::Result<Vec<Stmt>, Diag> {
     tree.iter()

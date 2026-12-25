@@ -1,0 +1,75 @@
+{
+  "id": "darkbeats-crusade",
+  "version": 1,
+  "title": "Darkbeat's Crusade",
+  "summary": "The crew's new main story: Darkbeat and Ibkee on the blank HackerGC base, a prologue to rewrite, and a block of story flags for each chapter.",
+  "base": { "id": "hackergc-blank", "version": "1.1.0" },
+  "playAs": "darkbeat-ibkee",
+  "boot": { "chunk": 78, "x": 0, "z": 0, "facing": 4 },
+  "start": {
+    "level": 5,
+    "partner": true,
+    "partnerLevel": 3,
+    "rubies": 100,
+    "items": [],
+    "states": ["prologue_pending"]
+  },
+  "bands": [
+    { "name": "Story spine: the prologue and chapter openers", "from": "0x200", "to": "0x20F" },
+    { "name": "Prologue", "from": "0x210", "to": "0x21F" },
+    { "name": "Chapter 1", "from": "0x220", "to": "0x23F" },
+    { "name": "Chapter 2", "from": "0x240", "to": "0x25F" },
+    { "name": "Chapter 3", "from": "0x260", "to": "0x27F" },
+    { "name": "Chapter 4", "from": "0x280", "to": "0x29F" }
+  ],
+  "states": [
+    {
+      "name": "prologue_pending",
+      "flag": "0x200",
+      "summary": "New game: the prologue hasn't played yet",
+      "detail": "Set by the start. The Prologue page waits for it and clears it at its end."
+    },
+    {
+      "name": "chapter_1",
+      "flag": "0x201",
+      "summary": "Chapter 1 is under way",
+      "detail": "Set at the end of the Prologue. Chapter 1's first pages start on it."
+    },
+    {
+      "name": "chapter_2",
+      "flag": "0x202",
+      "summary": "Chapter 2 is under way",
+      "detail": "Nothing sets it yet: chapter 1's last page will."
+    },
+    {
+      "name": "chapter_3",
+      "flag": "0x203",
+      "summary": "Chapter 3 is under way",
+      "detail": "Nothing sets it yet: chapter 2's last page will."
+    },
+    {
+      "name": "chapter_4",
+      "flag": "0x204",
+      "summary": "Chapter 4 is under way",
+      "detail": "Nothing sets it yet: chapter 3's last page will."
+    }
+  ],
+  "pages": [
+    {
+      "kind": "scene",
+      "title": "Prologue",
+      "cue": "prologue_pending",
+      "script": [
+        "// Prologue: plays once, as Darkbeat appears at a new game.",
+        "// Rewrite it on the Story screen. Keep the last two lines:",
+        "// they end the prologue and open chapter 1.",
+        "wait 30",
+        "say \"{box:3}Darkbeat's Crusade{nl}- Prologue -{wait}{box:3}The crew writes this{nl}scene: open it on the{nl}Story screen.\"",
+        "speaker \"Darkbeat\"",
+        "say \"{box:3}...So it begins.\"",
+        "clear 0x200",
+        "set 0x201"
+      ]
+    }
+  ]
+}

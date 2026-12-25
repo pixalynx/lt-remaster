@@ -175,6 +175,31 @@ pub fn parse_tables(d: &[u8], actors: usize) -> Option<Vec<TriggerGroup>> {
     Some(out)
 }
 
+impl TriggerRecord {
+    /// The middle of its box.
+    pub fn spot(&self) -> (i16, i16) {
+        match *self {
+            Self::Door { x, z, .. } | Self::Set { x, z, .. } | Self::Clear { x, z, .. } | Self::Talk { x, z, .. } | Self::Other { x, z, .. } => (x, z),
+        }
+    }
+}
+
+/// What happens when the Knight stands at (`x`, `z`) of `chunk`: port of `ScanFieldEventTriggers`
+/// (0x8018FFF8). Each table gives one record at most, and only the first rung whose flag is set counts,
+/// even when none of its boxes is near.
+pub fn fired<'a>(groups: &'a [TriggerGroup], chunk: u32, x: i16, z: i16, flag: &dyn Fn(u16) -> bool) -> Vec<&'a TriggerRecord> {
+    let near = |r: &&TriggerRecord| {
+        let (rx, rz) = r.spot();
+        (rx as i32 - x as i32).abs() < 0x21 && (rz as i32 - z as i32).abs() < 0x21
+    };
+    (0..2)
+        .filter_map(|pass| {
+            let group = groups.iter().find(|g| g.pass == pass && g.chunk as i32 == chunk as i32)?;
+            group.rungs.iter().find(|r| r.flag == 0 || flag(r.flag))?.records.iter().find(near)
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Outcome {

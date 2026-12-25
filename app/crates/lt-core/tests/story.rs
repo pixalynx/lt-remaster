@@ -3,9 +3,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use lt_core::edit::scene::{self, NewScene};
+use lt_core::edit::step::{self, NewStep};
 use lt_core::npc::NpcPack;
 use lt_core::story::{self, LinkKind, Node, PackIn, PageKind, Step};
 use lt_core::tier2;
+use lt_core::trigger::{fired, TriggerRecord};
 use lt_core::worldmap::WorldDisc;
 use lt_core::{DiscImage, FileTable, PsxExe};
 
@@ -54,7 +57,7 @@ fn jumps(flow: &[Step], out: &mut Vec<String>) {
 fn the_retail_story_graph() {
     let Some(bytes) = packs() else { return };
     let parsed: Vec<NpcPack> = bytes.iter().map(|(_, b)| NpcPack::parse(b).unwrap()).collect();
-    let ins: Vec<PackIn> = bytes.iter().zip(&parsed).map(|((index, b), p)| PackIn { index: *index, bytes: b, retail_actors: p.actors.len() }).collect();
+    let ins: Vec<PackIn> = bytes.iter().zip(&parsed).map(|((index, b), p)| PackIn { index: *index, bytes: b, retail_actors: p.actors.len(), retail: Some(b) }).collect();
     let g = story::build(&ins);
 
     let mut kinds: BTreeMap<PageKind, usize> = BTreeMap::new();
@@ -114,4 +117,59 @@ fn the_retail_story_graph() {
         with_jumps += usize::from(!j.is_empty());
     }
     assert_eq!(with_jumps, 23);
+}
+
+/// A step record added to any pack is one page of its own, whatever the ladder it joins, and the
+/// game's own steps keep their pages. A scene on the same chunk that waits for its flag hangs off it.
+#[test]
+fn an_added_step_is_one_page_and_leads_on() {
+    let Some(bytes) = packs() else { return };
+    const A: u16 = 0x1E3;
+    const B: u16 = 0x1E4;
+    let mut tried = 0;
+    for (index, retail) in &bytes {
+        let r = NpcPack::parse(retail).unwrap();
+        let graph = |b: &[u8]| story::build(&[PackIn { index: *index, bytes: b, retail_actors: r.actors.len(), retail: Some(retail) }]);
+        let steps = |g: &story::Graph| g.pages.iter().filter(|p| p.kind == PageKind::Step && !p.added).map(|p| p.id.clone()).collect::<Vec<_>>();
+        let before = graph(retail);
+        // The chunk with the longest ladder, and a corner of it no record reaches.
+        let groups = r.triggers(retail);
+        let Some(g) = groups.iter().filter(|g| g.pass == 1 && g.chunk > 0).max_by_key(|g| g.rungs.len()) else { continue };
+        let chunk = g.chunk as u16;
+        let free = |x: i16, z: i16| groups.iter().filter(|g| g.chunk as u16 == chunk).flat_map(|g| &g.rungs).flat_map(|r| &r.records).all(|q| (q.spot().0 as i32 - x as i32).abs() > 0x80 || (q.spot().1 as i32 - z as i32).abs() > 0x80);
+        let spots: Vec<(i16, i16)> = (-7..8).flat_map(|i| (-7..8).map(move |j| (i * 256, j * 256))).filter(|&(x, z)| free(x, z)).take(2).collect();
+        let [(x, z), (sx, sz)] = spots[..] else { panic!("npc/{index}: chunk {chunk} is full") };
+
+        let new = NewStep { chunk, x, z, flag: B, set: true, cue: A };
+        let one = match step::put(retail, retail, None, &new) {
+            Ok(p) => p,
+            // Packs whose tables can't grow refuse doors as well (tests/doors.rs).
+            Err(e) => {
+                assert_ne!(e.code, "STEP_OVERLAP", "npc/{index}: {}", e.message);
+                continue;
+            }
+        };
+        let always = step::put(retail, &one.bytes, None, &NewStep { x, z: z + 0x80, cue: 0, set: false, ..new }).unwrap();
+        let scene = NewScene { chunk, x: sx, h: 0, z: sz, cue: B };
+        let (full, slot) = match scene::create(retail, &always.bytes, &scene, &[], &[]) {
+            Ok(v) => v,
+            Err(_) => continue,
+        };
+        tried += 1;
+
+        let after = graph(&full);
+        assert_eq!(steps(&after), steps(&before), "npc/{index}: the game's own steps");
+        let added: Vec<_> = after.pages.iter().filter(|p| p.kind == PageKind::Step && p.added).map(|p| p.id.clone()).collect();
+        assert_eq!(added.len(), 2, "npc/{index}: {added:?}");
+        let at = |id: String| after.pages.iter().position(|p| p.id == id).unwrap_or_else(|| panic!("no page {id}")) as u32;
+        let (from, to) = (at(format!("{index}.{}", one.key)), at(format!("{index}.{slot}")));
+        assert!(after.links.iter().any(|l| (l.from, l.to, l.kind, l.flag) == (from, to, LinkKind::Unlocks, B)), "npc/{index}: the step leads to the scene");
+        // In the game, with the step's own flag still set, the scene it leads to starts.
+        let now = NpcPack::parse(&full).unwrap().triggers(&full);
+        let runs = |x, z, on: &[u16]| fired(&now, chunk as u32, x, z, &|f| on.contains(&f)).into_iter().cloned().collect::<Vec<_>>();
+        assert!(matches!(runs(x, z, &[A])[..], [.., TriggerRecord::Set { flag: B, .. }]), "npc/{index}");
+        assert!(matches!(runs(sx, sz, &[A, B])[..], [.., TriggerRecord::Talk { .. }]), "npc/{index}");
+        assert!(matches!(runs(x, z + 0x80, &[A, B])[..], [.., TriggerRecord::Clear { flag: B, .. }]), "npc/{index}");
+    }
+    assert!(tried > 30, "only {tried} packs took a step and a scene");
 }

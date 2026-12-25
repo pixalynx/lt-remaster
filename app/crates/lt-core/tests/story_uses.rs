@@ -97,7 +97,7 @@ fn retail_graph() -> Option<Graph> {
     let wd = WorldDisc { image: &image, table: &table, exe: &exe };
     let bytes: Vec<(u16, Vec<u8>)> = (0..50).filter(|&p| p != PACK_ALIAS).filter_map(|p| Some((p, wd.file(&format!("npc/{p}")).ok()?))).collect();
     let parsed: Vec<NpcPack> = bytes.iter().map(|(_, b)| NpcPack::parse(b).unwrap()).collect();
-    let ins: Vec<PackIn> = bytes.iter().zip(&parsed).map(|((index, b), p)| PackIn { index: *index, bytes: b, retail_actors: p.actors.len() }).collect();
+    let ins: Vec<PackIn> = bytes.iter().zip(&parsed).map(|((index, b), p)| PackIn { index: *index, bytes: b, retail_actors: p.actors.len(), retail: Some(b) }).collect();
     Some(story::build(&ins))
 }
 

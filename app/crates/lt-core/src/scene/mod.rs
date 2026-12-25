@@ -8,11 +8,13 @@ pub mod anim;
 pub mod catalog;
 pub mod math;
 pub mod play;
+pub mod start;
 pub mod text;
 pub mod vm;
 pub mod walk;
 pub mod world;
 
 pub use catalog::{catalog, SceneEntry, SceneKind};
+pub use start::{start, starts, StartAt, Starts};
 pub use vm::Ending;
 pub use play::{area_bgm, play, play_inferred, Inferred, Meta, Playback, SceneInput, Start, ACTOR_BYTES, FRAME_HEAD};

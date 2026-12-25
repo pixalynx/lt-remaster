@@ -146,6 +146,25 @@ fn frames_look_like_pictures() {
     }
 }
 
+/// Red and blue the right way round: the Tamsoft logo (`movie/8`) stands on brown wood and the Baby
+/// who walks past it is pink, as in the game. Swapped, the wood is blue and the Baby purple.
+#[test]
+fn colours_are_the_games() {
+    let Some(d) = disc() else { return };
+    let m = scan(&d, 8);
+    let (rgba, _) = m.decode_frame(&d.image, 120).unwrap();
+    let mean = |y0: usize, y1: usize| {
+        let px = &rgba[y0 * 320 * 4..y1 * 320 * 4];
+        let sum = |c: usize| px.iter().skip(c).step_by(4).map(|&v| v as u64).sum::<u64>() as f64 / (px.len() / 4) as f64;
+        (sum(0), sum(2))
+    };
+    // The floor, under the logo.
+    let (r, b) = mean(168, 184);
+    assert!(r > b * 1.5, "the floor is brown: red {r:.1}, blue {b:.1}");
+    let pink = rgba.chunks(4).filter(|p| p[0] > 150 && p[0] as i32 - p[1] as i32 > 30 && p[0] as i32 - p[2] as i32 > 10 && p[2] > p[1]).count();
+    assert!(pink > 120, "{pink} pink pixels");
+}
+
 #[test]
 fn audio_decodes_with_plausible_levels() {
     let Some(d) = disc() else { return };

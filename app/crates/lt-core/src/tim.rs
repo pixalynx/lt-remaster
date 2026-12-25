@@ -1,10 +1,14 @@
 //! Sony TIM textures. Every texture in the game is uploaded to a fixed VRAM
 //! rectangle that the TIM itself names. Tamsoft quirk: flags `0x0A` ("16bpp +
-//! CLUT") appear on 4bpp data, so the CLUT decides the depth, not the flag.
+//! CLUT") appear on 4bpp data, so the CLUT decides the depth, not the flag. The
+//! title screen (`sys/3`) says 0x0A too and is drawn at 8bpp: its rectangle tells.
 
 use serde::Serialize;
 
 use crate::container::{le16, le32};
+
+/// Where the title screen's picture goes, 512 × 480 texels ([`crate::edit::title`]).
+const TITLE: VramRect = VramRect { x: 640, y: 0, w: 256, h: 480 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +65,7 @@ impl<'a> Tim<'a> {
         let stated = (flags & 3) as u8;
         let bpp = match (clut_rect, stated) {
             (Some(_), 1) => 8,
+            (Some(c), 2) if c.w == 256 && image == TITLE => 8,
             (Some(_), _) => 4,
             (None, _) => 16,
         };

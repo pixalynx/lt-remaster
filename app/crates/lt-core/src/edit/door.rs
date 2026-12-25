@@ -57,7 +57,10 @@ impl Added {
     }
 }
 
-/// The cues of `chunk`'s added records, in first-appearance order.
+/// The cues of `chunk`'s added records, in first-appearance order, but a flag
+/// that a step record sets ([`super::step`]) before the one that step waits for:
+/// a step doesn't spend its cue, so what waits for the flag it sets has to be
+/// found first.
 fn cues_of(added: &[Added], chunk: i16) -> Vec<u16> {
     let mut v: Vec<u16> = Vec::new();
     for a in added.iter().filter(|a| a.chunk == chunk && a.cue != 0) {
@@ -65,7 +68,14 @@ fn cues_of(added: &[Added], chunk: i16) -> Vec<u16> {
             v.push(a.cue);
         }
     }
-    v
+    let leads = |from: u16, to: u16| added.iter().any(|a| a.chunk == chunk && a.cue == from && matches!(a.record, TriggerRecord::Set { flag, .. } if flag == to));
+    let mut out = Vec::new();
+    while !v.is_empty() {
+        // The first that leads to none of the rest (steps in a circle keep their order).
+        let k = (0..v.len()).find(|&k| !v.iter().any(|&o| o != v[k] && leads(v[k], o))).unwrap_or(0);
+        out.push(v.remove(k));
+    }
+    out
 }
 
 /// How many cue rungs [`emit`] put ahead of `retail`'s rungs in `emitted`
@@ -397,7 +407,8 @@ fn walk(rg: &[TriggerGroup], cg: &[TriggerGroup]) -> Option<Vec<(u32, Added)>> {
 /// Both tables of `current` as the editor shows them: retail records keep
 /// their retail offset (their stable id for [`super::trigger`]) with the
 /// position the project has; an added record keeps the offset of its copy
-/// and comes with its index in [`recover`]'s list.
+/// and comes with its index in [`recover`]'s list, once for each rung it is
+/// copied into.
 pub fn view(retail: &[u8], current: &[u8]) -> Result<(Vec<TriggerGroup>, Vec<(u32, usize)>)> {
     let base = super::character::base(retail, current)?;
     let current: &[u8] = &base;
@@ -407,19 +418,23 @@ pub fn view(retail: &[u8], current: &[u8]) -> Result<(Vec<TriggerGroup>, Vec<(u3
     let back: BTreeMap<u32, u32> = locate(retail, current)?.into_iter().map(|(at, now)| (now, at)).collect();
     let rg = table2(&r, retail, "retail")?;
     let firsts: Vec<(u32, Added)> = if c.pass1 == r.pass1 { Vec::new() } else { walk(&rg, &table2(&c, current, "project's")?).unwrap_or_default() };
-    let marks: Vec<(u32, usize)> = firsts.iter().enumerate().map(|(k, (at, _))| (*at, k)).collect();
-    let ours: BTreeMap<u32, usize> = marks.iter().copied().collect();
+    let ours: BTreeMap<u32, usize> = firsts.iter().enumerate().map(|(k, (at, _))| (*at, k)).collect();
+    let mut marks: Vec<(u32, usize)> = Vec::new();
     for g in groups.iter_mut() {
         for rung in g.rungs.iter_mut() {
             let mut kept = Vec::new();
             for rec in rung.records.drain(..) {
                 let (now, x, z) = super::trigger::record_pos(&rec);
-                match back.get(&now) {
-                    Some(&at) => kept.push(with_at(&rec, at, x, z)),
-                    // An added record's first copy, or its copies in other rungs.
-                    None if ours.contains_key(&now) || g.pass == 1 && firsts.iter().any(|(_, a)| a.chunk == g.chunk && words(&a.record) == words(&rec)) => kept.push(rec),
-                    // A cue rung's copy of an always-rung retail record.
-                    None => {}
+                if let Some(&at) = back.get(&now) {
+                    kept.push(with_at(&rec, at, x, z));
+                    continue;
+                }
+                // An added record's first copy, or its copies in other rungs. What is left is a cue
+                // rung's copy of an always-rung retail record.
+                let copy = || firsts.iter().position(|(_, a)| g.pass == 1 && a.chunk == g.chunk && words(&a.record) == words(&rec));
+                if let Some(k) = ours.get(&now).copied().or_else(copy) {
+                    marks.push((now, k));
+                    kept.push(rec);
                 }
             }
             rung.records = kept;
@@ -581,7 +596,8 @@ mod tests {
         let (groups, marks) = view(&retail, &out).unwrap();
         let g78 = groups.iter().find(|g| g.pass == 1 && g.chunk == 78).unwrap();
         assert_eq!(g78.rungs[0].records.len(), 1);
-        assert_eq!(marks.len(), 3);
+        // The door's two copies are both known as added, so the editor offers neither as a retail record.
+        assert_eq!(marks.iter().map(|m| m.1).collect::<Vec<_>>(), vec![0, 1, 2, 2]);
         // A moved retail record moves in the cue rung's copy too (both come from its position).
         let talk78 = groups_of(&retail)[0].rungs[0].records[0].clone();
         let at = super::super::trigger::record_pos(&talk78).0;

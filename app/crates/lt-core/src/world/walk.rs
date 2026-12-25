@@ -205,6 +205,17 @@ impl Walk {
         self.nearest_standing(x, z, REACH).and_then(|(nx, nz)| self.standing(nx as i32, nz as i32))
     }
 
+    /// The standing region of lattice point (`i`, `j`), the point (−2048 + 16·i, −2048 + 16·j), for
+    /// a route search (research 18): `None` where his centre can't be.
+    pub fn lattice_region(&self, i: usize, j: usize) -> Option<u32> {
+        (i < L && j < L).then(|| self.region[j * L + i]).filter(|&r| r != NONE)
+    }
+
+    /// The walk height under lattice point (`i`, `j`).
+    pub fn lattice_height(&self, i: usize, j: usize) -> i16 {
+        self.heights[cell_index_of_lattice(i.min(L - 1), j.min(L - 1))]
+    }
+
     /// The closest lattice point he can stand on, within `within` units (Chebyshev).
     pub fn nearest_standing(&self, x: i32, z: i32, within: i32) -> Option<(i16, i16)> {
         let mut best: Option<(i32, i32, i32)> = None;

@@ -100,7 +100,7 @@ fn every_pack_blanks_reads_back_and_restores() {
         // Nothing in it can start any more, and the catalogue and the story say so.
         assert!(lt_core::scene::catalog(&o, &out).iter().all(|e| e.removed), "{id}: every scene and conversation is removed");
         assert!(lt_core::scene::catalog(&r, &retail).iter().all(|e| !e.removed), "{id}: retail still has them, for the preview");
-        let graph = lt_core::story::build(&[lt_core::story::PackIn { index: 0, bytes: &out, retail_actors: r.actors.len() }]);
+        let graph = lt_core::story::build(&[lt_core::story::PackIn { index: 0, bytes: &out, retail_actors: r.actors.len(), retail: None }]);
         assert!(graph.pages.iter().all(|p| p.removed), "{id}: every page is removed");
 
         // The set reads back whole, and laying it out again changes nothing.

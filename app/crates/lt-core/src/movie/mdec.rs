@@ -5,8 +5,8 @@
 //! 0x3800, `u16` quantisation scale, `u16` version — then a bitstream read
 //! as little-endian `u16` words, most significant bit first. Macroblocks run
 //! top to bottom, then left to right (16-pixel columns); each holds six
-//! 8×8 blocks: two chroma blocks (blue difference, then red — the order the
-//! hardware plays retail movies in), then Y1, Y2, Y3, Y4. A block is a DC coefficient (v2: 10
+//! 8×8 blocks: two chroma blocks (Cr, the red difference, then Cb, the blue one:
+//! psx-spx's order), then Y1, Y2, Y3, Y4. A block is a DC coefficient (v2: 10
 //! bits signed; v3: a differential Huffman code), MPEG-1 AC run/level codes
 //! and `10` (end of block). Sources: jPSXdec "PlayStation 1 STR format"
 //! §2.2–2.3 and psx-spx "MDEC Decompression"; the integer pipeline below
@@ -137,7 +137,7 @@ fn idct_matrix() -> &'static [i32; 64] {
 }
 
 /// Why a frame would not decode. `mb` is the macroblock (column-major order),
-/// `block` 0–5 = Cb, Cr, Y1–Y4.
+/// `block` 0–5 = Cr, Cb, Y1–Y4.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MdecError {
     /// Fewer than 8 bytes.
@@ -510,11 +510,11 @@ fn idct_dc(blk: &mut [i32; 64]) {
 }
 
 /// One macroblock's six IDCT'd blocks → 16×16 RGB (24-bit MDEC output).
-/// The first chroma block drives blue and the second red: what the
-/// hardware does with retail STRs (the orange Activision logo, `movie/9`),
-/// whatever the docs call the blocks.
+/// The first chroma block is Cr (red) and the second Cb (blue), as psx-spx says and the built-in
+/// emulator decodes them: the Baby is pink and the Tamsoft logo blue on brown wood (`movie/8`).
+/// PCSX-Redux once showed the two the other way round, and this followed it for a while.
 fn to_rgb(blocks: &[[i32; 64]; 6], out: &mut [[u8; 3]; 256]) {
-    let (cb, cr) = (&blocks[0], &blocks[1]);
+    let (cr, cb) = (&blocks[0], &blocks[1]);
     let mut py = 0;
     while py < 16 {
         let mut px = 0;
@@ -597,7 +597,7 @@ pub struct Encoded {
 }
 
 /// A frame's DCT coefficients, block by block in bitstream order
-/// (macroblocks column by column, each Cb, Cr, Y1–Y4), row-major by
+/// (macroblocks column by column, each Cr, Cb, Y1–Y4), row-major by
 /// vertical frequency. Computed once and quantised at any scale.
 pub struct Coefficients {
     width: u16,
@@ -646,8 +646,8 @@ pub fn coefficients(rgba: &[u8], width: u16, height: u16) -> Coefficients {
             }
         }
         let luma = |by: usize, bx: usize| -> [[f32; 8]; 8] { std::array::from_fn(|y| std::array::from_fn(|x| ys[by * 8 + y][bx * 8 + x])) };
-        // Blue difference first, then red (see `to_rgb`).
-        for block in [cb, cr, luma(0, 0), luma(0, 1), luma(1, 0), luma(1, 1)] {
+        // Red difference first, then blue (see `to_rgb`).
+        for block in [cr, cb, luma(0, 0), luma(0, 1), luma(1, 0), luma(1, 1)] {
             blocks.push(dct(&block));
         }
     }
@@ -655,7 +655,7 @@ pub fn coefficients(rgba: &[u8], width: u16, height: u16) -> Coefficients {
 }
 
 /// Encodes `rgba` (width × height × 4) as a version-2 frame at `qscale`
-/// (1–63): YCbCr 4:2:0 macroblocks, column by column, each Cb, Cr, Y1–Y4;
+/// (1–63): YCbCr 4:2:0 macroblocks, column by column, each Cr, Cb, Y1–Y4;
 /// DCT; DC as 10 bits, AC as MPEG-1 run/level codes or escapes; `10` ends a block.
 pub fn encode(rgba: &[u8], width: u16, height: u16, qscale: u16) -> Encoded {
     encode_coefficients(&coefficients(rgba, width, height), qscale)

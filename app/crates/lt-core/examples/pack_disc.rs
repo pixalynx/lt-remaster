@@ -60,7 +60,8 @@ fn main() {
     let built = p.build(&retail, &patches).unwrap_or_else(|e| panic!("{}: {}", e.code, e.message));
     let mut staged: Vec<Staged> = built.into_iter().map(|(id, b)| Staged { id, bytes: Arc::new(b), base_sha256: None }).collect();
     if !p.manifest.exe_writes.is_empty() && !no_exe {
-        let exe = p.exe_write(&src.retail("exe").unwrap(), true).unwrap_or_else(|e| panic!("{}: {}", e.code, e.message));
+        let own = src.retail("exe").unwrap();
+        let exe = p.exe_write(&own, &own, true).unwrap_or_else(|e| panic!("{}: {}", e.code, e.message));
         staged.push(Staged { id: "exe".into(), bytes: Arc::new(exe), base_sha256: None });
     }
     let plan = build::plan(&src, &staged, |_| true, PlanOptions::default());

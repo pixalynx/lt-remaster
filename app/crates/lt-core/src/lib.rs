@@ -40,6 +40,7 @@ pub mod release;
 pub mod save;
 pub mod savestate;
 pub mod scene;
+pub mod starter;
 pub mod story;
 pub mod text;
 pub mod textbox;

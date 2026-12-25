@@ -155,6 +155,15 @@ pub fn retrigger(retail: &[u8], current: &[u8], slot: u32, x: i16, h: i16, z: i1
     Ok(super::text::layout(retail, current, &set)?.0)
 }
 
+/// Sets scene `slot`'s cue (0 = every visit), keeping its spot: the Story screen's link editor.
+pub fn recue(retail: &[u8], current: &[u8], slot: u32, cue: u16) -> Result<Vec<u8>> {
+    let scene = list(retail, current)?.into_iter().find(|s| s.slot == slot).ok_or_else(|| not_ours(slot))?;
+    let r = header(retail, "retail")?;
+    let set = super::pack::Edits::recover(retail, current)?;
+    let a = (slot as usize).checked_sub(r.actors.len()).and_then(|k| set.actors.get(k)).ok_or_else(|| not_ours(slot))?;
+    retrigger(retail, current, slot, scene.x, a.h, scene.z, cue)
+}
+
 /// `current` without scene `slot`: its director and the records that wake
 /// it. Later added actors move down a slot; their wake-up records follow.
 pub fn delete(retail: &[u8], current: &[u8], slot: u32) -> Result<Vec<u8>> {

@@ -47,29 +47,51 @@ pub struct PackFile {
 }
 
 /// A few bytes of the executable a pack sets, by their USA retail address: mapped through the
-/// executable's own layout (a shifted base's tables move), and written only over `from` (or the
-/// pack's own `to`), so other edits to the executable stay.
+/// executable's own layout (a shifted base's tables move), and written only over what was there (or
+/// the pack's own `to`), so other edits to the executable stay. A write says what was there with
+/// `from`, or with `from_crc32` when that is the game's own code, which a manifest doesn't carry.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExeWrite {
     /// Retail RAM address, hex (`0x801B552C`).
     pub va: String,
     /// The bytes retail has there, hex.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub from: String,
+    /// The CRC-32 of the bytes there, in place of `from`; taking the pack off reads them from the
+    /// executable the project starts from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_crc32: Option<String>,
     /// The pack's bytes, hex, the same length.
     pub to: String,
     /// What it is, for messages (`the hero's name`).
     #[serde(default)]
     pub what: String,
+    /// `va` is already where the executable has it: room only a base has, which no retail address
+    /// names. What was there still has to be.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub moved: bool,
 }
 
 impl ExeWrite {
-    fn parts(&self) -> Option<(u32, Vec<u8>, Vec<u8>)> {
-        let hex = |t: &str| (0..t.len()).step_by(2).map(|i| u8::from_str_radix(t.get(i..i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>();
+    /// Where it goes in `x`, and the bytes the pack puts there.
+    fn parts(&self, x: &crate::exe::PsxExe) -> Option<(u32, Vec<u8>)> {
         let va = u32::from_str_radix(self.va.trim_start_matches("0x"), 16).ok()?;
-        let (from, to) = (hex(&self.from)?, hex(&self.to)?);
-        (from.len() == to.len()).then_some((va, from, to))
+        let to = hex(&self.to)?;
+        (self.from_crc32.is_some() || self.from.len() == self.to.len()).then_some((if self.moved { va } else { x.va(va) }, to))
     }
+
+    /// `now` is what was there before the pack.
+    fn is_before(&self, now: &[u8]) -> bool {
+        match &self.from_crc32 {
+            Some(crc) => bps::crc32_hex(now).eq_ignore_ascii_case(crc),
+            None => hex(&self.from).is_some_and(|from| now == from.as_slice()),
+        }
+    }
+}
+
+fn hex(t: &str) -> Option<Vec<u8>> {
+    (0..t.len()).step_by(2).map(|i| u8::from_str_radix(t.get(i..i + 2)?, 16).ok()).collect()
 }
 
 /// A pack that changes who you play (`darkbeat-ibkee`): the names the UI offers.
@@ -138,6 +160,7 @@ pub type Patches<'a> = &'a dyn Fn(&PackFile) -> Option<Vec<u8>>;
 const MANIFESTS: &[&str] = &[
     include_str!("../data/packs/jp-prologue/pack.json"),
     include_str!("../data/packs/darkbeat-ibkee/pack.json"),
+    include_str!("../data/packs/darkbeat-menus/pack.json"),
 ];
 
 /// Every pack Living Tool ships.
@@ -322,10 +345,10 @@ impl Pack {
         let x = crate::exe::PsxExe::parse(0, exe.to_vec()).ok()?;
         let mut side = None;
         for w in &self.manifest.exe_writes {
-            let (va, from, to) = w.parts()?;
-            let at = x.vaddr_to_offset(x.va(va)).ok()?;
-            let now = exe.get(at..at + from.len())?;
-            let this = if now == to.as_slice() { true } else if now == from.as_slice() { false } else { return None };
+            let (va, to) = w.parts(&x)?;
+            let at = x.vaddr_to_offset(va).ok()?;
+            let now = exe.get(at..at + to.len())?;
+            let this = if now == to.as_slice() { true } else if w.is_before(now) { false } else { return None };
             if side.is_some_and(|s| s != this) {
                 return None;
             }
@@ -334,20 +357,28 @@ impl Pack {
         side
     }
 
-    /// `exe` (the bytes the project has) with the pack's executable writes on (or back to retail),
-    /// each over the bytes the other side expects.
-    pub fn exe_write(&self, exe: &[u8], on: bool) -> PackResult<Vec<u8>> {
+    /// `exe` (the bytes the project has) with the pack's executable writes on, or back to what
+    /// `own` (the executable the project starts from) has there, each over the bytes the other side
+    /// expects.
+    pub fn exe_write(&self, exe: &[u8], own: &[u8], on: bool) -> PackResult<Vec<u8>> {
         let x = crate::exe::PsxExe::parse(0, exe.to_vec()).map_err(|e| PackError::new("PACK_EXE", e.to_string()))?;
         let mut out = exe.to_vec();
         for w in &self.manifest.exe_writes {
-            let (va, from, to) = w.parts().ok_or_else(|| PackError::new("PACK_EXE", format!("bad executable write at {}", w.va)))?;
-            let at = x.vaddr_to_offset(x.va(va)).map_err(|e| PackError::new("PACK_EXE", e.to_string()))?;
-            let (old, new) = if on { (&from, &to) } else { (&to, &from) };
-            let now = out.get(at..at + from.len()).ok_or_else(|| PackError::new("PACK_EXE", format!("{} is past the executable's end", w.va)))?;
-            if now != old.as_slice() && now != new.as_slice() {
-                return Err(PackError::new("PACK_EXE", format!("The executable's {} at {} isn't what this pack expects.", if w.what.is_empty() { "bytes" } else { &w.what }, w.va)));
+            let (va, to) = w.parts(&x).ok_or_else(|| PackError::new("PACK_EXE", format!("bad executable write at {}", w.va)))?;
+            let at = x.vaddr_to_offset(va).map_err(|e| PackError::new("PACK_EXE", e.to_string()))?;
+            let unexpected = || PackError::new("PACK_EXE", format!("The executable's {} at {} isn't what this pack expects.", if w.what.is_empty() { "bytes" } else { &w.what }, w.va));
+            let now = out.get(at..at + to.len()).ok_or_else(|| PackError::new("PACK_EXE", format!("{} is past the executable's end", w.va)))?;
+            if now != to.as_slice() && !w.is_before(now) {
+                return Err(unexpected());
             }
-            out[at..at + from.len()].copy_from_slice(new);
+            let new = if on {
+                to
+            } else if w.from_crc32.is_none() {
+                hex(&w.from).ok_or_else(unexpected)?
+            } else {
+                own.get(at..at + to.len()).filter(|b| w.is_before(b)).ok_or_else(unexpected)?.to_vec()
+            };
+            out[at..at + new.len()].copy_from_slice(&new);
         }
         Ok(out)
     }
@@ -392,6 +423,50 @@ mod tests {
         let f = &p.manifest.files[1];
         assert_eq!(p.patch_url(PATCH_BASE, f), format!("https://downloads.livingtool.app/packs/jp-prologue/{}/ovr25.bps", p.manifest.version));
         assert_eq!(f.patch_sha256.len(), 64);
+    }
+
+    #[test]
+    fn writes_go_on_and_come_off_only_over_the_bytes_they_expect() {
+        let menus = find("darkbeat-menus").expect("darkbeat-menus");
+        assert_eq!(menus.file_ids(), ["ovr/1", "ovr/2", "ovr/3", "sys/2", "sys/4"]);
+        assert!(menus.manifest.exe_writes.iter().all(|w| w.from.is_empty() && w.from_crc32.is_some()), "a manifest doesn't carry the game's code");
+        // An executable of made-up bytes, and the pack's writes expecting those.
+        let mut own: Vec<u8> = (0..0x4E000u32).map(|i| (i.wrapping_mul(0x9E37_79B1) >> 24) as u8).collect();
+        own[..0x800].fill(0);
+        own[..8].copy_from_slice(b"PS-X EXE");
+        own[0x18..0x1C].copy_from_slice(&0x8017_3000u32.to_le_bytes());
+        own[0x1C..0x20].copy_from_slice(&0x4D800u32.to_le_bytes());
+        let x = crate::exe::PsxExe::parse(0, own.clone()).unwrap();
+        let place = |w: &ExeWrite| {
+            let (va, to) = w.parts(&x).unwrap();
+            let at = x.vaddr_to_offset(va).unwrap();
+            at..at + to.len()
+        };
+        let mut p = Pack { manifest: menus.manifest.clone() };
+        for (i, w) in p.manifest.exe_writes.iter_mut().enumerate() {
+            let there = &own[place(w)];
+            // One of them names its bytes, as a name's write does.
+            if i == 1 {
+                (w.from, w.from_crc32) = (there.iter().map(|b| format!("{b:02x}")).collect(), None);
+            } else {
+                w.from_crc32 = Some(bps::crc32_hex(there));
+            }
+        }
+        // The project's own edit elsewhere stays through both.
+        let mut exe = own.clone();
+        let last = exe.len() - 1;
+        assert!(p.manifest.exe_writes.iter().all(|w| !place(w).contains(&last)));
+        exe[last] ^= 0xFF;
+        assert_eq!(p.exe_side(&exe), Some(false));
+        let on = p.exe_write(&exe, &own, true).unwrap();
+        assert_eq!((p.exe_side(&on), on.len()), (Some(true), exe.len()));
+        assert_eq!(p.exe_write(&on, &own, false).unwrap(), exe);
+        // Bytes something else changed refuse, and so does taking it off with another executable's.
+        let first = place(&p.manifest.exe_writes[0]).start;
+        exe[first] ^= 0xFF;
+        assert_eq!(p.exe_side(&exe), None);
+        assert_eq!(p.exe_write(&exe, &own, true).unwrap_err().code, "PACK_EXE");
+        assert_eq!(p.exe_write(&on, &exe, false).unwrap_err().code, "PACK_EXE");
     }
 
     #[test]

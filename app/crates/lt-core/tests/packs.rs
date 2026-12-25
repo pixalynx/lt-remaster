@@ -141,13 +141,13 @@ fn the_darkbeat_ibkee_pack_builds_from_the_usa_disc() {
     assert_eq!(&pb[prof + 2..prof + 11], b"Tail Whip");
     // The partner's name and actions (no transformations), by their retail addresses, and back.
     let exe0 = retail("exe").unwrap();
-    let on = pack.exe_write(&exe0, true).unwrap();
+    let on = pack.exe_write(&exe0, &exe0, true).unwrap();
     let at = exe.vaddr_to_offset(0x801B_5554).unwrap();
     assert_eq!(&on[at..at + 6], b"Ibkee\0");
     assert_eq!(on.iter().zip(&exe0).filter(|(a, b)| a != b).count(), 5 + 2);
     let bits = exe.vaddr_to_offset(0x801B_557C).unwrap();
     assert_eq!(&on[bits..bits + 4], &[0x3F, 0, 8, 0]);
-    assert_eq!(pack.exe_write(&on, false).unwrap(), exe0);
+    assert_eq!(pack.exe_write(&on, &exe0, false).unwrap(), exe0);
     // States: retail, in, taken out; the names alone count as half in.
     let state = |current: &dyn Fn(&str) -> Option<Vec<u8>>| pack.state(Release::Usa, &retail, &retail, current, &patches);
     assert_eq!(state(&retail), PackState::Available);
